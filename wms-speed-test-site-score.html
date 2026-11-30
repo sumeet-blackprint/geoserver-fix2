@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>site_score_v2 — Mapbox + GeoServer WMS</title>
+  <link href="https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.css" rel="stylesheet" />
+  <script src="https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.js"></script>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #121a2b;
+      --border: #243047;
+      --text: #e8eef9;
+      --muted: #9aa8bf;
+      --accent: #3b82f6;
+      --ok: #34d399;
+      --warn: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; height: 100%; font-family: "IBM Plex Sans", system-ui, sans-serif; background: var(--bg); color: var(--text); }
+    #app { display: grid; grid-template-columns: 320px 1fr; height: 100%; }
+    #sidebar {
+      border-right: 1px solid var(--border);
+      background: var(--panel);
+      padding: 1rem;
+      overflow: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+    h1 { font-size: 1.05rem; margin: 0; font-weight: 650; letter-spacing: -0.02em; }
+    .hint { margin: 0; color: var(--muted); font-size: 0.8rem; line-height: 1.4; }
+    label { display: block; font-size: 0.7rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 0.3rem; }
+    input, select, textarea {
+      width: 100%;
+      background: #0b1220;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.5rem 0.6rem;
+      font: inherit;
+    }
+    textarea { min-height: 4.2rem; font-family: ui-monospace, monospace; font-size: 0.72rem; resize: vertical; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+    button {
+      border: 0;
+      border-radius: 8px;
+      padding: 0.55rem 0.85rem;
+      font: inherit;
+      font-weight: 650;
+      cursor: pointer;
+      background: var(--accent);
+      color: #fff;
+    }
+    button.secondary { background: #1e293b; color: var(--text); border: 1px solid var(--border); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    #map { position: relative; min-height: 0; }
+    #mapCanvas { position: absolute; inset: 0; }
+    #timing {
+      position: absolute;
+      left: 12px;
+      bottom: 28px;
+      z-index: 2;
+      background: rgba(11, 18, 32, 0.88);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.55rem 0.75rem;
+      font-family: ui-monospace, monospace;
+      font-size: 0.78rem;
+      line-height: 1.45;
+      pointer-events: none;
+      max-width: min(420px, calc(100% - 24px));
+    }
+    #timing .ok { color: var(--ok); }
+    #timing .warn { color: var(--warn); }
+    .chips { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+    .chip {
+      border: 1px solid var(--border);
+      background: #0b1220;
+      color: var(--text);
+      border-radius: 999px;
+      padding: 0.3rem 0.65rem;
+      font-size: 0.78rem;
+      cursor: pointer;
+    }
+    .chip.active { border-color: var(--accent); background: #172554; }
+    .state-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 0.3rem;
+      max-height: 180px;
+      overflow: auto;
+      padding-right: 2px;
+    }
+    .state-btn {
+      border: 1px solid var(--border);
+      background: #0b1220;
+      color: var(--text);
+      border-radius: 6px;
+      padding: 0.35rem 0.2rem;
+      font-size: 0.72rem;
+      cursor: pointer;
+    }
+    .state-btn.active { border-color: var(--accent); background: #172554; color: #fff; }
+    .state-btn:hover { border-color: #3b82f6aa; }
+    @media (max-width: 900px) {
+      #app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+      #sidebar { max-height: 48vh; }
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <div>
+        <h1>site_score_v2 · Mapbox</h1>
+        <p class="hint">GeoServer WMS overlay on Mapbox. Switch <code>cve_ent</code> (state) and fly to that region. Always send partition keys via CQL / viewparams.</p>
+      </div>
+
+      <div>
+        <label for="token">Mapbox access token</label>
+        <input id="token" type="password" placeholder="pk...." autocomplete="off" />
+        <p class="hint" style="margin-top:0.35rem">Paste a public token from mapbox.com. Saved in this browser only.</p>
+      </div>
+
+      <div>
+        <label for="wmsBase">WMS base</label>
+        <input id="wmsBase" value="http://localhost:8765/geoserver/blackprint/wms" />
+        <p class="hint" style="margin-top:0.35rem">Uses local proxy (avoids CORS). Run <code>python3 wms-proxy.py</code>. Direct VM: <code>http://34.26.116.123:8081/geoserver/blackprint/wms</code></p>
+      </div>
+
+      <div>
+        <label for="layer">Layer</label>
+        <input id="layer" value="blackprint:site_score_v2" />
+      </div>
+
+      <div class="row">
+        <div>
+          <label for="userId">user_id</label>
+          <input id="userId" value="3" />
+        </div>
+        <div>
+          <label for="profileId">profile_id</label>
+          <input id="profileId" value="54" />
+        </div>
+      </div>
+
+      <div>
+        <label>Quick places</label>
+        <div class="chips" id="placeChips"></div>
+      </div>
+
+      <div>
+        <label for="cveEnt">cve_ent (state)</label>
+        <select id="cveEnt"></select>
+      </div>
+
+      <div>
+        <label>All states — click to switch layer filter + fly</label>
+        <div class="state-grid" id="stateGrid"></div>
+      </div>
+
+      <div>
+        <label for="paramMode">Partition param mode</label>
+        <select id="paramMode">
+          <option value="cql" selected>CQL_FILTER</option>
+          <option value="viewparams">viewparams</option>
+          <option value="both">CQL + viewparams</option>
+        </select>
+      </div>
+
+      <div class="actions">
+        <button type="button" id="btnApply">Apply / redraw</button>
+        <button type="button" id="btnBench" class="secondary">Speed ×5</button>
+      </div>
+
+      <div>
+        <label for="tileUrl">Current tile template</label>
+        <textarea id="tileUrl" readonly></textarea>
+      </div>
+    </aside>
+
+    <main id="map">
+      <div id="mapCanvas"></div>
+      <div id="timing">Set a Mapbox token, then Apply.</div>
+    </main>
+  </div>
+
+  <script>
+    /**
+     * Mexican states (INEGI cve_ent) with approximate centers for Mapbox flyTo.
+     * Default demo data: user_id=3 / profile_id=54 / cve_ent=09 (CDMX area).
+     */
+    const STATES = [
+      { code: "01", name: "Aguascalientes", center: [-102.29, 21.88], zoom: 9 },
+      { code: "02", name: "Baja California", center: [-115.45, 30.84], zoom: 7 },
+      { code: "03", name: "Baja California Sur", center: [-111.67, 25.0], zoom: 7 },
+      { code: "04", name: "Campeche", center: [-90.53, 19.83], zoom: 8 },
+      { code: "05", name: "Coahuila", center: [-101.7, 27.3], zoom: 7 },
+      { code: "06", name: "Colima", center: [-103.73, 19.12], zoom: 9 },
+      { code: "07", name: "Chiapas", center: [-92.6, 16.75], zoom: 8 },
+      { code: "08", name: "Chihuahua", center: [-106.0, 28.6], zoom: 6.5 },
+      { code: "09", name: "CDMX", center: [-99.1332, 19.4326], zoom: 10 },
+      { code: "10", name: "Durango", center: [-104.65, 24.56], zoom: 7.5 },
+      { code: "11", name: "Guanajuato", center: [-101.25, 21.0], zoom: 8 },
+      { code: "12", name: "Guerrero", center: [-99.85, 17.55], zoom: 8 },
+      { code: "13", name: "Hidalgo", center: [-98.84, 20.12], zoom: 8.5 },
+      { code: "14", name: "Jalisco", center: [-103.35, 20.67], zoom: 8 },
+      { code: "15", name: "México", center: [-99.6, 19.35], zoom: 8.5 },
+      { code: "16", name: "Michoacán", center: [-101.7, 19.2], zoom: 8 },
+      { code: "17", name: "Morelos", center: [-99.1, 18.8], zoom: 9 },
+      { code: "18", name: "Nayarit", center: [-104.9, 21.75], zoom: 8 },
+      { code: "19", name: "Nuevo León", center: [-100.31, 25.67], zoom: 8.5 },
+      { code: "20", name: "Oaxaca", center: [-96.7, 17.0], zoom: 7.5 },
+      { code: "21", name: "Puebla", center: [-98.2, 19.04], zoom: 8 },
+      { code: "22", name: "Querétaro", center: [-100.39, 20.59], zoom: 9 },
+      { code: "23", name: "Quintana Roo", center: [-88.3, 19.6], zoom: 7.5 },
+      { code: "24", name: "San Luis Potosí", center: [-100.98, 22.15], zoom: 8 },
+      { code: "25", name: "Sinaloa", center: [-107.4, 25.0], zoom: 7 },
+      { code: "26", name: "Sonora", center: [-110.95, 29.1], zoom: 6.5 },
+      { code: "27", name: "Tabasco", center: [-92.9, 17.95], zoom: 8.5 },
+      { code: "28", name: "Tamaulipas", center: [-98.8, 24.3], zoom: 7 },
+      { code: "29", name: "Tlaxcala", center: [-98.24, 19.32], zoom: 10 },
+      { code: "30", name: "Veracruz", center: [-96.15, 19.2], zoom: 7 },
+      { code: "31", name: "Yucatán", center: [-89.15, 20.8], zoom: 8.5 },
+      { code: "32", name: "Zacatecas", center: [-102.58, 22.77], zoom: 8 },
+    ];
+
+    const PLACES = [
+      { id: "cdmx", label: "CDMX", code: "09" },
+      { id: "edomex", label: "Edo. Méx", code: "15" },
+      { id: "jalisco", label: "Jalisco", code: "14" },
+      { id: "nl", label: "Nuevo León", code: "19" },
+      { id: "yuc", label: "Yucatán", code: "31" },
+      { id: "puebla", label: "Puebla", code: "21" },
+    ];
+
+    const $ = (id) => document.getElementById(id);
+    const TOKEN_KEY = "mapbox_token_site_score_v2";
+
+    let map = null;
+    let sourceId = "site-score-wms";
+    let layerId = "site-score-wms-layer";
+    let lastTileUrl = "";
+    let pendingTileStarts = new Map();
+    let lastTileMs = [];
+
+    function padCve(v) {
+      const s = String(v).trim();
+      if (/^\d+$/.test(s)) return s.padStart(2, "0");
+      return s;
+    }
+
+    function currentState() {
+      const code = padCve($("cveEnt").value);
+      return STATES.find((s) => s.code === code) || STATES.find((s) => s.code === "09");
+    }
+
+    function buildCql() {
+      const uid = $("userId").value.trim();
+      const pid = $("profileId").value.trim();
+      const cve = padCve($("cveEnt").value);
+      // numeric compare works with pad=2 path injection; keep digits only
+      return `user_id=${uid} AND profile_id=${pid} AND cve_ent=${parseInt(cve, 10)}`;
+    }
+
+    function buildViewparams() {
+      const uid = $("userId").value.trim();
+      const pid = $("profileId").value.trim();
+      const cve = padCve($("cveEnt").value);
+      return `user_id:${uid};profile_id:${pid};cve_ent:${cve}`;
+    }
+
+    function buildWmsTileUrl() {
+      const base = $("wmsBase").value.trim().replace(/\?$/, "");
+      const mode = $("paramMode").value;
+      const params = new URLSearchParams({
+        SERVICE: "WMS",
+        VERSION: "1.1.1",
+        REQUEST: "GetMap",
+        LAYERS: $("layer").value.trim(),
+        STYLES: "",
+        FORMAT: "image/png",
+        TRANSPARENT: "true",
+        SRS: "EPSG:3857",
+        WIDTH: "256",
+        HEIGHT: "256",
+        BBOX: "{bbox-epsg-3857}",
+      });
+      if (mode === "cql" || mode === "both") params.set("CQL_FILTER", buildCql());
+      if (mode === "viewparams" || mode === "both") params.set("viewparams", buildViewparams());
+      // Keep {bbox-epsg-3857} literal for Mapbox
+      let qs = params.toString();
+      qs = qs.replace(/%7Bbbox-epsg-3857%7D/gi, "{bbox-epsg-3857}");
+      return base + "?" + qs;
+    }
+
+    function setTiming(html) {
+      $("timing").innerHTML = html;
+    }
+
+    function refreshUiUrl() {
+      lastTileUrl = buildWmsTileUrl();
+      $("tileUrl").value = lastTileUrl;
+      document.querySelectorAll(".state-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.code === padCve($("cveEnt").value));
+      });
+      document.querySelectorAll(".chip").forEach((chip) => {
+        chip.classList.toggle("active", chip.dataset.code === padCve($("cveEnt").value));
+      });
+    }
+
+    function ensureMap() {
+      const token = $("token").value.trim();
+      if (!token) {
+        setTiming('<span class="warn">Add a Mapbox access token to load the basemap.</span>');
+        return false;
+      }
+      mapboxgl.accessToken = token;
+      localStorage.setItem(TOKEN_KEY, token);
+
+      if (map) return true;
+
+      const st = currentState();
+      map = new mapboxgl.Map({
+        container: "mapCanvas",
+        style: "mapbox://styles/mapbox/dark-v11",
+        center: st.center,
+        zoom: st.zoom,
+        attributionControl: true,
+      });
+      map.addControl(new mapboxgl.NavigationControl(), "top-right");
+
+      map.on("load", () => {
+        addOrReplaceWms();
+        setTiming('<span class="ok">Map ready.</span> Move or switch cve_ent to reload tiles.');
+      });
+
+      map.on("dataloading", (e) => {
+        if (e.dataType === "source" && e.sourceId === sourceId && e.tile) {
+          const key = e.tile.tileID && e.tile.tileID.key != null ? e.tile.tileID.key : String(Math.random());
+          pendingTileStarts.set(key, performance.now());
+        }
+      });
+
+      map.on("data", (e) => {
+        if (e.dataType === "source" && e.sourceId === sourceId && e.tile && e.isSourceLoaded) {
+          // individual tile completion is noisy; handled in sourcedata
+        }
+      });
+
+      map.on("sourcedata", (e) => {
+        if (e.sourceId !== sourceId) return;
+        if (e.tile && pendingTileStarts.size) {
+          // mark any pending tiles finishing when source has data
+        }
+        if (e.isSourceLoaded) {
+          const now = performance.now();
+          const ages = [...pendingTileStarts.values()].map((t0) => Math.round(now - t0));
+          pendingTileStarts.clear();
+          if (ages.length) {
+            const max = Math.max(...ages);
+            lastTileMs.push(max);
+            if (lastTileMs.length > 20) lastTileMs.shift();
+            const avg = Math.round(lastTileMs.reduce((a, b) => a + b, 0) / lastTileMs.length);
+            const cls = max < 500 ? "ok" : max < 2000 ? "warn" : "warn";
+            setTiming(
+              `<span class="${cls}">Last tile batch ~${max} ms</span>\n` +
+                `Rolling avg (~batch): ${avg} ms\n` +
+                `Filter: ${buildCql()}\n` +
+                `State: ${currentState().name} (${padCve($("cveEnt").value)})`
+            );
+          }
+        }
+      });
+
+      map.on("error", (e) => {
+        console.error(e);
+        setTiming('<span class="warn">Map/WMS error — check console, layer name, and CQL keys.</span>');
+      });
+
+      return true;
+    }
+
+    function addOrReplaceWms() {
+      if (!map || !map.isStyleLoaded()) return;
+      const url = buildWmsTileUrl();
+      lastTileUrl = url;
+      $("tileUrl").value = url;
+      pendingTileStarts.clear();
+      const t0 = performance.now();
+
+      if (map.getLayer(layerId)) map.removeLayer(layerId);
+      if (map.getSource(sourceId)) map.removeSource(sourceId);
+
+      map.addSource(sourceId, {
+        type: "raster",
+        tiles: [url],
+        tileSize: 256,
+        attribution: "GeoServer · blackprint:site_score_v2",
+      });
+      map.addLayer({
+        id: layerId,
+        type: "raster",
+        source: sourceId,
+        paint: { "raster-opacity": 0.85 },
+      });
+
+      map.once("idle", () => {
+        const ms = Math.round(performance.now() - t0);
+        const cls = ms < 800 ? "ok" : "warn";
+        setTiming(
+          `<span class="${cls}">Redraw idle in ${ms} ms</span>\n` +
+            `${buildCql()}\n` +
+            `${currentState().name} · zoom ${map.getZoom().toFixed(1)}`
+        );
+      });
+    }
+
+    function flyToState(code, redraw) {
+      $("cveEnt").value = padCve(code);
+      refreshUiUrl();
+      const st = currentState();
+      if (map) {
+        map.flyTo({ center: st.center, zoom: st.zoom, essential: true });
+        if (redraw !== false) {
+          map.once("moveend", () => addOrReplaceWms());
+        }
+      }
+    }
+
+    function applyAll() {
+      if (!ensureMap()) return;
+      refreshUiUrl();
+      if (map.loaded()) addOrReplaceWms();
+      else map.once("load", () => addOrReplaceWms());
+    }
+
+    async function benchmark() {
+      if (!ensureMap()) return;
+      setTiming("Benchmark: 5 redraws…");
+      const times = [];
+      for (let i = 0; i < 5; i++) {
+        const t0 = performance.now();
+        addOrReplaceWms();
+        await new Promise((resolve) => map.once("idle", resolve));
+        times.push(Math.round(performance.now() - t0));
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      const avg = Math.round(times.reduce((a, b) => a + b, 0) / times.length);
+      setTiming(
+        `<span class="${avg < 800 ? "ok" : "warn"}">Bench avg ${avg} ms</span>\n` +
+          `Runs: ${times.join(", ")} ms\n` +
+          buildCql()
+      );
+    }
+
+    // --- UI bootstrap ---
+    const saved = localStorage.getItem(TOKEN_KEY);
+    if (saved) $("token").value = saved;
+
+    const cveSelect = $("cveEnt");
+    STATES.forEach((s) => {
+      const opt = document.createElement("option");
+      opt.value = s.code;
+      opt.textContent = `${s.code} — ${s.name}`;
+      cveSelect.appendChild(opt);
+    });
+    cveSelect.value = "09";
+
+    const grid = $("stateGrid");
+    STATES.forEach((s) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "state-btn";
+      btn.dataset.code = s.code;
+      btn.title = s.name;
+      btn.textContent = s.code;
+      btn.addEventListener("click", () => flyToState(s.code, true));
+      grid.appendChild(btn);
+    });
+
+    const chips = $("placeChips");
+    PLACES.forEach((p) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip";
+      chip.dataset.code = p.code;
+      chip.textContent = p.label;
+      chip.addEventListener("click", () => flyToState(p.code, true));
+      chips.appendChild(chip);
+    });
+
+    $("cveEnt").addEventListener("change", () => flyToState($("cveEnt").value, true));
+    ["userId", "profileId", "wmsBase", "layer", "paramMode"].forEach((id) => {
+      $(id).addEventListener("change", refreshUiUrl);
+      $(id).addEventListener("input", refreshUiUrl);
+    });
+    $("token").addEventListener("change", () => {
+      if (map) {
+        map.remove();
+        map = null;
+      }
+      applyAll();
+    });
+
+    $("btnApply").addEventListener("click", applyAll);
+    $("btnBench").addEventListener("click", () => benchmark());
+
+    refreshUiUrl();
+    // Auto-init map if token already saved
+    if ($("token").value.trim()) applyAll();
+  </script>
+</body>
+</html>

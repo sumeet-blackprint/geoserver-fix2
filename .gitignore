@@ -1,0 +1,11 @@
+# Upstream checkouts, builds, and local runtime stay out of this repo.
+# The GeoParquet files listed in the commit are tracked on purpose.
+.tools/
+dist/
+geoserver-3.0.1-build/
+local-gs/
+testdata/
+7
+
+geoserver/**
+geotools/**
